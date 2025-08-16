@@ -67,7 +67,10 @@ export class Option<A> extends Enum<OptionEnum<A>> {
 
 // backend
 
-export type JsonRouteHandler<T extends string> = (req: BunRequest<T>, body: any) => Promise<unknown>
+export type JsonRouteHandler<P extends string, B = never, R = unknown> = (
+  req: BunRequest<P>,
+  body: B,
+) => Promise<R>
 
 export function createJsonRoutes<
   R extends {
@@ -88,12 +91,12 @@ export function jsonRoutesToResponseRoutes<
 >(jsonRoutes: R): { [K in keyof R]: RouterTypes.RouteHandlerObject<K & string> } {
   const routeEntries = Object.entries(jsonRoutes).map(([path, methods]) => {
     const methodEntries = Object.entries(methods as any).map(([method, fn]) => {
-      const handler = fn as JsonRouteHandler<string>
+      const handler = fn as JsonRouteHandler<string, any>
       return [
         method,
         async (req: BunRequest) => {
           const body = req.body === null ? null : await req.json()
-          return Response.json(await handler(req, body))
+          return Response.json((await handler(req, body)) ?? null)
         },
       ] as const
     })

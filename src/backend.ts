@@ -33,14 +33,14 @@ export const routes = createJsonRoutes({
     GET: () =>
       db.selectFrom('books').orderBy('timestamp', 'desc').select(simpleBookFields).execute(),
     POST: async (_, body: { url: string } | { title: string; content: string }) => {
-      let bookValues: InsertableBook
-      const timestamp = new Date().getTime()
-      const location = 0
-      if ('url' in body) {
-        bookValues = { ...(await fetchBookData(body.url)), timestamp, location }
-      } else {
-        bookValues = { ...body, timestamp, location }
-      }
+      const bookValues =
+        'url' in body
+          ? await fetchBookValues(body.url)
+          : {
+              ...body,
+              timestamp: new Date().getTime(),
+              location: 0,
+            }
       return db
         .insertInto('books')
         .values(bookValues)
@@ -50,27 +50,25 @@ export const routes = createJsonRoutes({
   },
   '/api/books/:id': {
     GET: req => db.selectFrom('books').where('id', '=', parseId(req)).getSingle(),
-    PATCH: async (req, body: Updateable<Book>) => {
-      const id = parseId(req)
-      let bookValues: Updateable<Book>
-      if ('url' in body && body.url) {
-        bookValues = await fetchBookData(body.url)
-      } else {
-        bookValues = { ...body, timestamp: new Date().getTime() }
-      }
-      return await db
+    PATCH: (req, body: Updateable<Book>) =>
+      db
         .updateTable('books')
-        .where('id', '=', id)
-        .set(bookValues)
+        .where('id', '=', parseId(req))
+        .set(body)
         .returning(simpleBookFields)
-        .executeTakeFirstOrThrow()
-    },
+        .executeTakeFirstOrThrow(),
     DELETE: req =>
       db
         .deleteFrom('books')
         .where('id', '=', parseId(req))
         .returning(simpleBookFields)
         .executeTakeFirstOrThrow(),
+  },
+  '/api/books/:id/prev_chapter': {
+    POST: req => switchBookChapter('prev', parseId(req)),
+  },
+  '/api/books/:id/next_chapter': {
+    POST: req => switchBookChapter('next', parseId(req)),
   },
   '/api/settings': {
     GET: () => db.selectFrom('settings').getSingle(),
@@ -146,6 +144,41 @@ const purify = DOMPurify(purifyDOM.window)
 
 async function fetchDOM(url: string) {
   return new JSDOM(await (await fetch(url)).text(), { url })
+}
+
+async function fetchBookValues(url: string) {
+  const timestamp = new Date().getTime()
+  const location = 0
+  return {
+    ...(await fetchBookData(url)),
+    timestamp,
+    location,
+  }
+}
+
+type BookValues = Awaited<ReturnType<typeof fetchBookValues>>
+
+async function switchBookChapter(target: 'prev' | 'next', id: number) {
+  const book = await db
+    .selectFrom('books')
+    .where('id', '=', id)
+    .selectAll()
+    .executeTakeFirstOrThrow()
+  let newBookValues: undefined | BookValues = undefined
+  if (target === 'prev' && book.prevUrl) {
+    newBookValues = await fetchBookValues(book.prevUrl)
+    // FIXME location here is incorrect
+  } else if (target === 'next' && book.nextUrl) {
+    newBookValues = await fetchBookValues(book.nextUrl)
+  }
+  if (newBookValues) {
+    return await db
+      .updateTable('books')
+      .where('id', '=', id)
+      .set(newBookValues)
+      .returningAll()
+      .executeTakeFirstOrThrow()
+  }
 }
 
 type BookData = Omit<Insertable<Book>, 'id' | 'location' | 'timestamp'>

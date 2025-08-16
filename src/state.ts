@@ -181,52 +181,46 @@ export class ReaderState {
 
   previousChapter() {
     if (this.book.prevTitle && this.book.prevContent) {
-      this.switchChapter(
-        {
-          title: this.book.prevTitle,
-          content: this.book.prevContent,
-          url: this.book.prevUrl,
-        },
-        false,
-      )
+      this.switchChapter('prev', {
+        title: this.book.prevTitle,
+        content: this.book.prevContent,
+        url: this.book.prevUrl,
+      })
     }
   }
 
   nextChapter() {
     if (this.book.nextTitle && this.book.nextContent) {
-      this.switchChapter(
-        {
-          title: this.book.nextTitle,
-          content: this.book.nextContent,
-          url: this.book.nextUrl,
-        },
-        true,
-      )
+      this.switchChapter('next', {
+        title: this.book.nextTitle,
+        content: this.book.nextContent,
+        url: this.book.nextUrl,
+      })
     }
   }
 
   private async switchChapter(
-    target: { content: string; title: string; url: string | null },
-    start: boolean,
+    target: 'prev' | 'next',
+    data: { content: string; title: string; url: string | null },
   ) {
-    this.title = target.title
-    this.content = target.content
+    this.title = data.title
+    this.content = data.content
     // FIXME async is too slow for all state swapping
     // state juggling seems gross, maybe mobx flows could help?
     setTimeout(async () => {
       // delay to allow rendering for new height
       // TODO adjust height to align with pages
       let location: number
-      if (start) {
-        location = 0
+      if (target === 'prev') {
+        location = document.body.clientHeight
       } else {
         location = document.body.clientHeight
       }
       this.scrollTo(location)
-      // TODO this patch doesn't go next without url
-      await api.patch('books/:id', { id: this.book.id }, { url: target.url, location })
-      const book = await api.get('books/:id', { id: this.book.id })
-      runInAction(() => (this.book = book))
+      const book = await api.post(`books/:id/${target}_chapter`, { id: this.book.id })
+      if (book) {
+        runInAction(() => (this.book = book))
+      }
     }, 0)
   }
 }
