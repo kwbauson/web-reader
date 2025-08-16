@@ -210,12 +210,7 @@ export class ReaderState {
     setTimeout(async () => {
       // delay to allow rendering for new height
       // TODO adjust height to align with pages
-      let location: number
-      if (target === 'prev') {
-        location = document.body.clientHeight
-      } else {
-        location = document.body.clientHeight
-      }
+      const location = target === 'prev' ? document.body.clientHeight : 0
       this.scrollTo(location)
       const book = await api.post(`books/:id/${target}_chapter`, { id: this.book.id })
       if (book) {
