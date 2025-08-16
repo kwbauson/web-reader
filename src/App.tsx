@@ -1,7 +1,7 @@
 import { useRef, ReactNode } from 'react'
 import { action } from 'mobx'
 import { observer } from 'mobx-react-lite'
-import type { Store, AppState, LibraryState, ReaderState, Book } from './state'
+import type { Store, AppState, LibraryState, ReaderState, SimpleBook } from './state'
 
 export const App = observer(({ store }: { store: Store }) =>
   store.app
@@ -31,13 +31,13 @@ const Library = observer(({ app, library }: LibraryProps) => (
       <input
         type="text"
         value={library.newBookUrl}
-        onChange={action(ev => (library.newBookUrl = ev.currentTarget.value))}
+        onChange={ev => library.setNewBookUrl(ev.currentTarget.value)}
       />
       <button onClick={library.addNewBook}>Add Book</button>
     </div>
     <Row inline>
       <em>{library.books.length} books</em>
-      <button onClick={library.refresh}>Update All Books</button>
+      <button onClick={library.refreshAllBooks}>Refresh All Books</button>
     </Row>
     <div>
       {library.books.map((book, i) => (
@@ -51,7 +51,7 @@ const Library = observer(({ app, library }: LibraryProps) => (
 ))
 
 type LibraryItemProps = LibraryProps & {
-  book: Book
+  book: SimpleBook
 }
 
 const LibraryItem = observer(({ app, library, book }: LibraryItemProps) => (
@@ -60,8 +60,9 @@ const LibraryItem = observer(({ app, library, book }: LibraryItemProps) => (
     <Row inline gap={20}>
       <em>status</em>
       <button onClick={() => app.gotoReader(book.id)}>Read</button>
-      <button onClick={() => library.refreshBook(book.id)}>Update</button>
+      {book.url && <button onClick={() => library.refreshBook(book)}>Refresh</button>}
       <button onClick={() => library.deleteBook(book.id)}>Delete</button>
+      {book.url && <a href={book.url}>Link</a>}
     </Row>
   </div>
 ))

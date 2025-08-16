@@ -10,6 +10,7 @@
     dbmate
     sqlite-interactive
     (writeBashBin "prepare" ''
+      set -euo pipefail
       bun install
       dbmate up
       bun --bun run kysely-codegen

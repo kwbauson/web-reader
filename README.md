@@ -12,3 +12,4 @@ Very very basic book management.
 - user agent or something
 - figure out delay in network stuff on kindle
 - parse word locations on backend and try paging based on that
+- network activity indicator

@@ -2,6 +2,8 @@ import type { RouterTypes, BunRequest } from 'bun'
 
 // generic
 
+export type Identity<T> = T
+
 export type Fn<A, B> = (...args: [A]) => B
 
 export type EnumKeyValue<A extends object = any> = {

@@ -1,7 +1,7 @@
 import { makeAutoObservable, runInAction } from 'mobx'
 import { ApiClient, Enum, Option } from './utils'
-import type { Routes, Book, BookDetail, Settings } from './backend'
-export { Book, BookDetail, Settings }
+import type { Routes, SimpleBook, Book, Settings } from './backend'
+export { SimpleBook, Book, Settings }
 
 function setup<T extends object>(target: T) {
   makeAutoObservable(target, undefined, { autoBind: true })
@@ -80,31 +80,51 @@ export class PageState extends Enum<{
 
 export class LibraryState {
   constructor(
-    public books: Book[],
-    public newBookUrl: string,
+    public books: SimpleBook[],
+    public newBookUrl?: string,
   ) {
     setup(this)
   }
 
-  async refresh() {
+  setNewBookUrl(url: string) {
+    this.newBookUrl = url === '' ? undefined : url
+  }
+
+  async fetchBooks() {
     const books = await api.get('books')
     runInAction(() => (this.books = books))
   }
 
-  async addNewBook() {
-    await api.post('books', {}, { url: this.newBookUrl })
-    runInAction(() => (this.newBookUrl = ''))
-    await this.refresh()
+  async refreshAllBooks() {
+    for (const book of this.books) {
+      const { id, url } = book
+      if (book.url) {
+        // FIXME yikes performance
+        await api.patch('books/:id', { id }, { url })
+      }
+    }
   }
 
-  async refreshBook(id: number) {
-    await api.patch('books/:id', { id }, {})
-    await this.refresh()
+  async addNewBook() {
+    const body: Parameters<typeof api.post<'books'>>[2] = this.newBookUrl
+      ? { url: this.newBookUrl }
+      : { title: '', content: '' } // FIXME TODO
+    await api.post('books', {}, body)
+    runInAction(() => (this.newBookUrl = ''))
+    await this.fetchBooks()
+  }
+
+  async refreshBook(book: SimpleBook) {
+    const { id, url } = book
+    if (url) {
+      await api.patch('books/:id', { id }, { url })
+      await this.fetchBooks()
+    }
   }
 
   async deleteBook(id: number) {
     await api.delete('books/:id', { id })
-    await this.refresh()
+    await this.fetchBooks()
   }
 }
 
@@ -115,7 +135,7 @@ export class ReaderState {
   content: string
   hasScrolled = false
 
-  constructor(public book: BookDetail) {
+  constructor(public book: Book) {
     setup(this)
     this.title = book.title
     this.content = book.content
@@ -130,12 +150,12 @@ export class ReaderState {
 
   scrollBy(amount: number) {
     const oldScroll = window.scrollY
+    // FIXME location is based on window size
     const location = window.scrollY + amount
     this.scrollTo(location)
     const didScroll = oldScroll !== window.scrollY
     if (didScroll) {
-      // FIXME location is based on window size
-      api.patch('books/:id/location', { id: this.book.id }, { location })
+      api.patch('books/:id', { id: this.book.id }, { location })
     }
     return didScroll
   }
@@ -160,18 +180,35 @@ export class ReaderState {
   }
 
   previousChapter() {
-    if (this.book.prev) {
-      this.switchChapter(this.book.prev, false)
+    if (this.book.prevTitle && this.book.prevContent) {
+      this.switchChapter(
+        {
+          title: this.book.prevTitle,
+          content: this.book.prevContent,
+          url: this.book.prevUrl,
+        },
+        false,
+      )
     }
   }
 
   nextChapter() {
-    if (this.book.next) {
-      this.switchChapter(this.book.next, true)
+    if (this.book.nextTitle && this.book.nextContent) {
+      this.switchChapter(
+        {
+          title: this.book.nextTitle,
+          content: this.book.nextContent,
+          url: this.book.nextUrl,
+        },
+        true,
+      )
     }
   }
 
-  private async switchChapter(target: NonNullable<BookDetail['next']>, start: boolean) {
+  private async switchChapter(
+    target: { content: string; title: string; url: string | null },
+    start: boolean,
+  ) {
     this.title = target.title
     this.content = target.content
     // FIXME async is too slow for all state swapping
@@ -186,6 +223,7 @@ export class ReaderState {
         location = document.body.clientHeight
       }
       this.scrollTo(location)
+      // TODO this patch doesn't go next without url
       await api.patch('books/:id', { id: this.book.id }, { url: target.url, location })
       const book = await api.get('books/:id', { id: this.book.id })
       runInAction(() => (this.book = book))

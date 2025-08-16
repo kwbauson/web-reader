@@ -1,4 +1,4 @@
-import { Kysely, Selectable, Insertable, CamelCasePlugin, CompiledQuery } from 'kysely'
+import { Kysely, Selectable, Insertable, Updateable, CamelCasePlugin, CompiledQuery } from 'kysely'
 import * as kysely from 'kysely'
 import * as Schema from './db-schema'
 import { BunSqliteDialect } from 'kysely-bun-sqlite'
@@ -6,7 +6,7 @@ import { Database } from 'bun:sqlite'
 import { Readability } from '@mozilla/readability'
 import { JSDOM } from 'jsdom'
 import DOMPurify from 'dompurify'
-import { createJsonRoutes } from './utils'
+import { createJsonRoutes, Identity } from './utils'
 
 const db = new Kysely<Schema.DB>({
   dialect: new BunSqliteDialect({
@@ -19,44 +19,57 @@ const db = new Kysely<Schema.DB>({
   plugins: [new CamelCasePlugin()],
 })
 
-export type Book = Selectable<Schema.Books>
-export type InsertableBook = Insertable<Schema.Books>
 export type Settings = Selectable<Schema.Settings>
 
-export type BookDetail = Book & {
-  content: string
-  prev?: PrevNext
-  next?: PrevNext
-}
+// TODO do i need chapters, but idk i don't know if i want to store stuff cause copyright
+export type Book = Selectable<Schema.Books>
+export type InsertableBook = Insertable<Schema.Books>
+export type SimpleBook = Pick<Book, (typeof simpleBookFields)[number]>
 
-type PrevNext = {
-  title: string
-  url: string
-  content: string
-}
+const simpleBookFields = ['id', 'title', 'url', 'timestamp'] satisfies (keyof Book)[]
 
 export const routes = createJsonRoutes({
   '/api/books': {
-    GET: () => db.selectFrom('books').orderBy('timestamp', 'desc').getMany(),
-    POST: async (_, body: { url: string }) =>
-      db
+    GET: () =>
+      db.selectFrom('books').orderBy('timestamp', 'desc').select(simpleBookFields).execute(),
+    POST: async (_, body: { url: string } | { title: string; content: string }) => {
+      let bookValues: InsertableBook
+      const timestamp = new Date().getTime()
+      const location = 0
+      if ('url' in body) {
+        bookValues = { ...(await fetchBookData(body.url)), timestamp, location }
+      } else {
+        bookValues = { ...body, timestamp, location }
+      }
+      return db
         .insertInto('books')
-        .values({ ...(await fetchBookData(body.url)).book, location: 0 })
-        .getSingle(),
+        .values(bookValues)
+        .returning(simpleBookFields) // FIXME this might bug out cause non-alias
+        .executeTakeFirstOrThrow()
+    },
   },
   '/api/books/:id': {
-    GET: req => fetchBookDetail(parseId(req)),
-    PATCH: async (req, patch: Partial<InsertableBook>) =>
-      (await refreshBook(parseId(req), patch)).book,
-    DELETE: req => db.deleteFrom('books').where('id', '=', parseId(req)).getSingle(),
-  },
-  '/api/books/:id/location': {
-    PATCH: (req, body: { location: number }) =>
-      db
+    GET: req => db.selectFrom('books').where('id', '=', parseId(req)).getSingle(),
+    PATCH: async (req, body: Updateable<Book>) => {
+      const id = parseId(req)
+      let bookValues: Updateable<Book>
+      if ('url' in body && body.url) {
+        bookValues = await fetchBookData(body.url)
+      } else {
+        bookValues = { ...body, timestamp: new Date().getTime() }
+      }
+      return await db
         .updateTable('books')
+        .where('id', '=', id)
+        .set(bookValues)
+        .returning(simpleBookFields)
+        .executeTakeFirstOrThrow()
+    },
+    DELETE: req =>
+      db
+        .deleteFrom('books')
         .where('id', '=', parseId(req))
-        .set(body)
-        .returning(['id as id', 'location as location'])
+        .returning(simpleBookFields)
         .executeTakeFirstOrThrow(),
   },
   '/api/settings': {
@@ -65,8 +78,7 @@ export const routes = createJsonRoutes({
   },
 })
 
-type RoutesType = typeof routes
-export interface Routes extends RoutesType {}
+export interface Routes extends Identity<typeof routes> {}
 
 type QueryBuilder<DB, UT extends keyof DB, TB extends keyof DB, O> =
   | kysely.SelectQueryBuilder<DB, TB, O>
@@ -136,43 +148,41 @@ async function fetchDOM(url: string) {
   return new JSDOM(await (await fetch(url)).text(), { url })
 }
 
-async function fetchBookData(url: string) {
+type BookData = Omit<Insertable<Book>, 'id' | 'location' | 'timestamp'>
+async function fetchBookData(url: string, isCurrent = true): Promise<BookData> {
   const dom = await fetchDOM(url)
   for (const elem of dom.window.document.body.getElementsByTagName('*')) {
     if (dom.window.getComputedStyle(elem).display === 'none') {
       elem.remove()
     }
   }
-  const title = dom.window.document.title === '' ? 'Untitled' : dom.window.document.title
-  const book = { url, title, timestamp: Date() }
-  return { book, dom }
-}
-
-async function refreshBook(id: number, patch?: Partial<InsertableBook>) {
-  const oldBook = await db.selectFrom('books').where('id', '=', id).getSingle()
-  const data = await fetchBookData(patch?.url ?? oldBook.url)
-  const book = await db
-    .updateTable('books')
-    .where('id', '=', id)
-    .set({ ...data.book, ...patch })
-    .getSingle()
-  return { book, dom: data.dom }
-}
-
-async function fetchBookDetail(id: number): Promise<BookDetail> {
-  const { book, dom } = await refreshBook(id)
   const linkElems = [...dom.window.document.getElementsByTagName('a')]
+  const prev = isCurrent
+    ? await whenExists(findLinkByRegex(linkElems, prevRegexes), url => fetchBookData(url, false))
+    : undefined
+  const next = isCurrent
+    ? await whenExists(findLinkByRegex(linkElems, nextRegexes), url => fetchBookData(url, false))
+    : undefined
   const article = createArticle(dom)
-  const prevLink = findLinkByRegex(linkElems, prevRegexes)
-  const nextLink = findLinkByRegex(linkElems, nextRegexes)
-  const bookDetail: BookDetail = {
-    ...book,
-    title: article.title ?? book.title,
-    content: article.content,
-    prev: await tryFetchPrevNext(prevLink),
-    next: await tryFetchPrevNext(nextLink),
+  const title = article.title ?? dom.window.document.title ?? 'Untitled'
+  const content = article.content
+  return {
+    url,
+    title,
+    content,
+    prevUrl: prev?.url ?? null,
+    prevTitle: prev?.title ?? null,
+    prevContent: prev?.content ?? null,
+    nextUrl: next?.url ?? null,
+    nextTitle: next?.title ?? null,
+    nextContent: next?.content ?? null,
   }
-  return bookDetail
+}
+
+function whenExists<T, U>(value: T | undefined | null, fn: (value: T) => U): U | undefined {
+  if (typeof value !== 'undefined' && value !== null) {
+    return fn(value)
+  }
 }
 
 function createArticle(dom: JSDOM) {
@@ -183,14 +193,6 @@ function createArticle(dom: JSDOM) {
   }
   const content = purify.sanitize(result.content)
   return { ...result, content }
-}
-
-async function tryFetchPrevNext(url?: string): Promise<PrevNext | undefined> {
-  if (url) {
-    const { book, dom } = await fetchBookData(url)
-    const article = createArticle(dom)
-    return { url, title: article.title ?? book.title, content: article.content }
-  }
 }
 
 function parseId(req: { params: { id: string } }) {
