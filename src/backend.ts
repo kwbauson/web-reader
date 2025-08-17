@@ -12,7 +12,6 @@ const db = new Kysely<Schema.DB>({
   dialect: new BunSqliteDialect({
     database: new Database(process.env.SQLITE_DB),
     onCreateConnection: async connection => {
-      await connection.executeQuery(CompiledQuery.raw('pragma journal_mode = wal'))
       await connection.executeQuery(CompiledQuery.raw('pragma foreign_keys = on'))
     },
   }),
@@ -26,7 +25,14 @@ export type Book = Selectable<Schema.Books>
 export type InsertableBook = Insertable<Schema.Books>
 export type SimpleBook = Pick<Book, (typeof simpleBookFields)[number]>
 
-const simpleBookFields = ['id', 'title', 'url', 'timestamp'] satisfies (keyof Book)[]
+const simpleBookFields = [
+  'id',
+  'title',
+  'url',
+  'timestamp',
+  'location',
+  'length',
+] satisfies (keyof Book)[]
 
 export const routes = createJsonRoutes({
   '/api/books': {
@@ -54,7 +60,7 @@ export const routes = createJsonRoutes({
       db
         .updateTable('books')
         .where('id', '=', parseId(req))
-        .set(body)
+        .set({ ...body, timestamp: new Date().getTime() })
         .returning(simpleBookFields)
         .executeTakeFirstOrThrow(),
     DELETE: req =>
@@ -63,6 +69,19 @@ export const routes = createJsonRoutes({
         .where('id', '=', parseId(req))
         .returning(simpleBookFields)
         .executeTakeFirstOrThrow(),
+  },
+  '/api/books/:id/refresh': {
+    POST: async req => {
+      const book = await db.selectFrom('books').where('id', '=', parseId(req)).getSingle()
+      if (!book.url) return
+      const bookData = await fetchBookData(book.url)
+      return db
+        .updateTable('books')
+        .where('id', '=', book.id)
+        .set({ ...bookData, timestamp: new Date().getTime() })
+        .returning(simpleBookFields)
+        .executeTakeFirstOrThrow()
+    },
   },
   '/api/books/:id/prev_chapter': {
     POST: req => switchBookChapter('prev', parseId(req)),
@@ -167,7 +186,7 @@ async function switchBookChapter(target: 'prev' | 'next', id: number) {
   let newBookValues: undefined | BookValues = undefined
   if (target === 'prev' && book.prevUrl) {
     newBookValues = await fetchBookValues(book.prevUrl)
-    // FIXME location here is incorrect
+    newBookValues.location = newBookValues.length
   } else if (target === 'next' && book.nextUrl) {
     newBookValues = await fetchBookValues(book.nextUrl)
   }
@@ -175,7 +194,7 @@ async function switchBookChapter(target: 'prev' | 'next', id: number) {
     return await db
       .updateTable('books')
       .where('id', '=', id)
-      .set(newBookValues)
+      .set({ ...newBookValues, timestamp: new Date().getTime() })
       .returningAll()
       .executeTakeFirstOrThrow()
   }
@@ -184,10 +203,19 @@ async function switchBookChapter(target: 'prev' | 'next', id: number) {
 type BookData = Omit<Insertable<Book>, 'id' | 'location' | 'timestamp'>
 async function fetchBookData(url: string, isCurrent = true): Promise<BookData> {
   const dom = await fetchDOM(url)
-  for (const elem of dom.window.document.body.getElementsByTagName('*')) {
+  const elemWalker = dom.window.document.createTreeWalker(
+    dom.window.document.body,
+    dom.window.NodeFilter.SHOW_ELEMENT,
+  )
+  const hiddenElems: Element[] = []
+  while (elemWalker.nextNode()) {
+    const elem = elemWalker.currentNode as Element
     if (dom.window.getComputedStyle(elem).display === 'none') {
-      elem.remove()
+      hiddenElems.push(elem)
     }
+  }
+  for (const elem of hiddenElems) {
+    elem.remove()
   }
   const linkElems = [...dom.window.document.getElementsByTagName('a')]
   const prev = isCurrent
@@ -198,17 +226,52 @@ async function fetchBookData(url: string, isCurrent = true): Promise<BookData> {
     : undefined
   const article = createArticle(dom)
   const title = article.title ?? dom.window.document.title ?? 'Untitled'
-  const content = article.content
+  const contentDom = new JSDOM(article.content)
+  const titleElem = contentDom.window.document.createElement('h3')
+  titleElem.textContent = title
+  if (contentDom.window.document.body.firstChild) {
+    contentDom.window.document.body.insertBefore(
+      titleElem,
+      contentDom.window.document.body.firstChild,
+    )
+  } else {
+    contentDom.window.document.body.appendChild(titleElem)
+  }
+  const textWalker = contentDom.window.document.createTreeWalker(
+    contentDom.window.document.body,
+    contentDom.window.NodeFilter.SHOW_TEXT,
+  )
+  let wordIndex = 0
+  const textNodes: Text[] = []
+  while (textWalker.nextNode()) {
+    textNodes.push(textWalker.currentNode as Text)
+  }
+  for (const text of textNodes) {
+    const words = text.textContent.split(new RegExp(/\s+/))
+    const wordElems = words.map((word, i) => {
+      const elem = contentDom.window.document.createElement('span')
+      elem.id = `word_${wordIndex}`
+      wordIndex++
+      elem.textContent = i === 0 ? word : ' ' + word
+      return elem
+    })
+    text.replaceWith(...wordElems)
+  }
+
+  const content = contentDom.window.document.body.innerHTML
   return {
     url,
     title,
     content,
+    length: wordIndex - 1,
     prevUrl: prev?.url ?? null,
     prevTitle: prev?.title ?? null,
     prevContent: prev?.content ?? null,
+    prevLength: prev?.length ?? 0,
     nextUrl: next?.url ?? null,
     nextTitle: next?.title ?? null,
     nextContent: next?.content ?? null,
+    nextLength: next?.length ?? null,
   }
 }
 

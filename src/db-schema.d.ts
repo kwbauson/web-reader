@@ -12,11 +12,14 @@ export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
 export interface Books {
   content: Generated<string>;
   id: Generated<number>;
+  length: Generated<number>;
   location: number;
   nextContent: string | null;
+  nextLength: number | null;
   nextTitle: string | null;
   nextUrl: string | null;
   prevContent: string | null;
+  prevLength: number | null;
   prevTitle: string | null;
   prevUrl: string | null;
   timestamp: Generated<number>;

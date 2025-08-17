@@ -1,5 +1,4 @@
 import { useRef, ReactNode } from 'react'
-import { action } from 'mobx'
 import { observer } from 'mobx-react-lite'
 import type { Store, AppState, LibraryState, ReaderState, SimpleBook } from './state'
 
@@ -36,7 +35,9 @@ const Library = observer(({ app, library }: LibraryProps) => (
       <button onClick={library.addNewBook}>Add Book</button>
     </div>
     <Row inline>
-      <em>{library.books.length} books</em>
+      <em>
+        {library.books.length} books{app.busy > 0 && ', busy'}
+      </em>
       <button onClick={library.refreshAllBooks}>Refresh All Books</button>
     </Row>
     <div>
@@ -58,7 +59,9 @@ const LibraryItem = observer(({ app, library, book }: LibraryItemProps) => (
   <div>
     <div>{book.title}</div>
     <Row inline gap={20}>
-      <em>status</em>
+      <em>
+        Location {book.location} / {book.length}
+      </em>
       <button onClick={() => app.gotoReader(book.id)}>Read</button>
       {book.url && <button onClick={() => library.refreshBook(book)}>Refresh</button>}
       <button onClick={() => library.deleteBook(book.id)}>Delete</button>
@@ -72,7 +75,8 @@ type ReaderProps = AppStateProps & {
 }
 
 const Reader = observer(({ app, reader }: ReaderProps) => {
-  const ref = useRef<HTMLDivElement | null>(null)
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  const statusRef = useRef<HTMLDivElement | null>(null)
 
   const handleClick = (ev: React.MouseEvent) => {
     ev.preventDefault()
@@ -83,19 +87,48 @@ const Reader = observer(({ app, reader }: ReaderProps) => {
     } else if (x < width / 5) {
       reader.previousPage()
     } else {
-      reader.nextPage()
+      // reader.nextPage()
+      if (statusRef.current) {
+        reader.findTestElem(statusRef.current)
+      }
     }
   }
 
-  if (!reader.hasScrolled && ref.current) {
+  if (!reader.hasScrolled && contentRef.current) {
     reader.firstScroll()
   }
 
+  const content = (
+    <div
+      className="content"
+      ref={contentRef}
+      dangerouslySetInnerHTML={{ __html: reader.content }}
+    />
+  )
+  const padding = <div style={{ height: window.innerHeight }} /> // FIXME this is a hack
+  const status = (
+    <div
+      ref={statusRef}
+      style={{
+        position: 'fixed',
+        bottom: 0,
+        right: 0,
+        width: '100%',
+        textAlign: 'right',
+        backgroundColor: 'white',
+      }}
+    >
+      {app.busy > 0 && 'Busy '}
+      Location {reader.book.location} / {reader.book.length}
+      &nbsp;
+    </div>
+  )
+
   return (
     <div onClick={handleClick}>
-      <h3>{reader.title}</h3>
-      <div className="content" ref={ref} dangerouslySetInnerHTML={{ __html: reader.content }} />
-      <div className="padding" />
+      {content}
+      {padding}
+      {status}
     </div>
   )
 })

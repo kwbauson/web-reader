@@ -29,8 +29,16 @@ export class Enum<A extends object> {
     return fns[key](value)
   }
 
-  is(key: keyof A): boolean {
+  is<K extends keyof A>(key: K): this is Enum<Pick<A, K>> {
     return this.keyValue.key === key
+  }
+
+  get key() {
+    return this.keyValue.key
+  }
+
+  get value() {
+    return this.keyValue.value
   }
 }
 
@@ -178,7 +186,11 @@ export class ApiClient<R extends Record<string, unknown>> {
       ...args: RouteParameters<R, P, M>
     ) => RouteReturnType<R, P, M>
 
-    function caller(path: string, params?: object, body?: object) {
+    const caller = async (path: string, params?: object, body?: object) => {
+      // this.onRequestStart?.()
+      if (this.onRequestStart) {
+        this.onRequestStart()
+      }
       let finalPath = path
       for (const key in params) {
         // something within this loop broke kindle, check this out if it breaks again
@@ -186,10 +198,17 @@ export class ApiClient<R extends Record<string, unknown>> {
         const pattern = new RegExp(`:${key}\\b`)
         finalPath = finalPath.replace(pattern, value)
       }
-      return fetchJson(`/api/${finalPath}`, { method, body })
+      const result = await fetchJson(`/api/${finalPath}`, { method, body })
+      if (this.onRequestFinish) {
+        this.onRequestFinish()
+      }
+      return result
     }
     return caller as unknown as Caller
   }
+
+  onRequestStart?: () => void
+  onRequestFinish?: () => void
 
   get = this.createMethodCaller('GET')
 

@@ -1,4 +1,4 @@
-import { makeAutoObservable, runInAction } from 'mobx'
+import { makeAutoObservable, runInAction, action } from 'mobx'
 import { ApiClient, Enum, Option } from './utils'
 import type { Routes, SimpleBook, Book, Settings } from './backend'
 export { SimpleBook, Book, Settings }
@@ -31,11 +31,15 @@ export class Store {
 }
 
 export class AppState {
+  busy = 0
+
   constructor(
     public settings: Settings,
     public page: Option<PageState>,
   ) {
     setup(this)
+    api.onRequestStart = action(() => this.busy++)
+    api.onRequestFinish = action(() => this.busy--)
   }
 
   async saveSettings() {
@@ -100,9 +104,10 @@ export class LibraryState {
       const { id, url } = book
       if (book.url) {
         // FIXME yikes performance
-        await api.patch('books/:id', { id }, { url })
+        await api.post('books/:id/refresh', { id })
       }
     }
+    await this.fetchBooks()
   }
 
   async addNewBook() {
@@ -117,7 +122,7 @@ export class LibraryState {
   async refreshBook(book: SimpleBook) {
     const { id, url } = book
     if (url) {
-      await api.patch('books/:id', { id }, { url })
+      await api.post('books/:id/refresh', { id })
       await this.fetchBooks()
     }
   }
@@ -151,7 +156,8 @@ export class ReaderState {
   scrollBy(amount: number) {
     const oldScroll = window.scrollY
     // FIXME location is based on window size
-    const location = window.scrollY + amount
+    const location = Math.max(0, window.scrollY + amount)
+    this.book.location = location
     this.scrollTo(location)
     const didScroll = oldScroll !== window.scrollY
     if (didScroll) {
@@ -185,6 +191,7 @@ export class ReaderState {
         title: this.book.prevTitle,
         content: this.book.prevContent,
         url: this.book.prevUrl,
+        length: this.book.prevLength,
       })
     }
   }
@@ -195,13 +202,14 @@ export class ReaderState {
         title: this.book.nextTitle,
         content: this.book.nextContent,
         url: this.book.nextUrl,
+        length: this.book.nextLength,
       })
     }
   }
 
   private async switchChapter(
     target: 'prev' | 'next',
-    data: { content: string; title: string; url: string | null },
+    data: { content: string; title: string; url: string | null; length: number | null },
   ) {
     this.title = data.title
     this.content = data.content
@@ -210,13 +218,26 @@ export class ReaderState {
     setTimeout(async () => {
       // delay to allow rendering for new height
       // TODO adjust height to align with pages
-      const location = target === 'prev' ? document.body.clientHeight : 0
+      const location = target === 'prev' && data.length ? data.length : 0
       this.scrollTo(location)
       const book = await api.post(`books/:id/${target}_chapter`, { id: this.book.id })
       if (book) {
         runInAction(() => (this.book = book))
       }
     }, 0)
+  }
+
+  findTestElem(status: HTMLElement) {
+    const statusRect = status.getBoundingClientRect()
+    for (let i = this.book.location; i < this.book.length; i++) {
+      const elem = document.getElementById(`word_${i}`)!
+      const rect = elem.getBoundingClientRect()
+      if (rect.bottom > statusRect.top) {
+        // console.log(elem)
+        elem.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' })
+        break
+      }
+    }
   }
 }
 
