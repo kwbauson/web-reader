@@ -165,11 +165,10 @@ export class ReaderState {
       throw `could not find word element ${location}`
     }
     if (elem) {
-      this.book.location = location
-      // FIXME this doesn't always scroll to the correct place
-      elem.scrollIntoView({
-        block: 'start',
-        inline: 'start',
+      runInAction(() => (this.book.location = location))
+      const elemRect = elem.getBoundingClientRect()
+      window.scrollBy({
+        top: elemRect.top,
         behavior: 'instant',
       })
       if (first) {
@@ -180,6 +179,12 @@ export class ReaderState {
       runInAction(() => {
         this.prevPageWord = this.findPrevPageWord()
         this.nextPageWord = this.findNextPageWord()
+        if (this.nextPageWord) {
+          const nextElem = this.getWordElem(this.nextPageWord)
+          const nextRect = nextElem.getBoundingClientRect()
+          const statusRect = this.statusElem!.getBoundingClientRect()
+          this.statusPadding = Math.max(0, statusRect.top - nextRect.top)
+        }
       })
       if (update) {
         await api.patch('books/:id', { id: this.book.id }, { location })

@@ -1,4 +1,4 @@
-import { action } from 'mobx'
+import { action, runInAction } from 'mobx'
 import { useRef, useEffect, ReactNode } from 'react'
 import { observer } from 'mobx-react-lite'
 import type { Store, AppState, LibraryState, ReaderState, SimpleBook } from './state'
@@ -126,7 +126,7 @@ const Reader = observer(({ app, reader }: ReaderProps) => {
   }
 
   useEffect(() => {
-    reader.statusElem = statusRef.current!
+    runInAction(() => (reader.statusElem = statusRef.current!))
     reader.firstScroll()
   })
 
@@ -138,19 +138,19 @@ const Reader = observer(({ app, reader }: ReaderProps) => {
     </div>
   )
   const status = (
-    <div onClick={reader.gotoEnd}>
+    <div
+      onClick={reader.gotoEnd}
+      style={{
+        position: 'fixed',
+        bottom: 0,
+        right: 0,
+        width: '100%',
+        textAlign: 'right',
+        backgroundColor: 'white',
+      }}
+    >
       <div style={{ height: reader.statusPadding }} />
-      <em
-        ref={statusRef}
-        style={{
-          position: 'fixed',
-          bottom: 0,
-          right: 0,
-          width: '100%',
-          textAlign: 'right',
-          backgroundColor: 'white',
-        }}
-      >
+      <em ref={statusRef}>
         {app.busy > 0 && '(busy) '}
         {!reader.bookLoading &&
           reader.firstScrollCompleted &&
