@@ -187,7 +187,8 @@ export class ApiClient<R extends Record<string, unknown>> {
     ) => RouteReturnType<R, P, M>
 
     const caller = async (path: string, params?: object, body?: object) => {
-      // this.onRequestStart?.()
+      // this.onRequestStart?.() // FIXME downlevel compile
+      // console.log('FINDME')
       if (this.onRequestStart) {
         this.onRequestStart()
       }

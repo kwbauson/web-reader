@@ -1,3 +1,4 @@
+import 'core-js/stable'
 import { StrictMode } from 'react'
 import { createRoot, Root } from 'react-dom/client'
 import { App } from './App'

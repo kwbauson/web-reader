@@ -1,15 +1,17 @@
 import { serve } from 'bun'
-import index from './index.html'
+import frontend from './index.html'
 import { jsonRoutesToResponseRoutes } from './utils'
 import { routes } from './backend'
 
+const production = process.env.NODE_ENV === 'production'
+
 const server = serve({
   routes: {
-    '/*': index,
+    '/*': frontend,
     ...jsonRoutesToResponseRoutes(routes),
   },
 
-  development: process.env.NODE_ENV !== 'production' && {
+  development: !production && {
     // Enable browser hot reloading in development
     hmr: true,
 

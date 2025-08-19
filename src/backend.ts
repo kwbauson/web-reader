@@ -46,7 +46,17 @@ export const routes = createJsonRoutes({
               ...body,
               timestamp: new Date().getTime(),
               location: 0,
+              length: 0,
             }
+      if (!('url' in body)) {
+        const html = body.content
+          .split(new RegExp(/\n{2,}|(?:\r\n){2,}/))
+          .map(p => `<p>${p}</p>`)
+          .join('')
+        const [content, length] = makeHtmlWords(body.title, html)
+        bookValues.content = content
+        bookValues.length = length
+      }
       return db
         .insertInto('books')
         .values(bookValues)
@@ -226,7 +236,25 @@ async function fetchBookData(url: string, isCurrent = true): Promise<BookData> {
     : undefined
   const article = createArticle(dom)
   const title = article.title ?? dom.window.document.title ?? 'Untitled'
-  const contentDom = new JSDOM(article.content)
+  const [content, length] = makeHtmlWords(title, article.content)
+  return {
+    url,
+    title,
+    content,
+    length,
+    prevUrl: prev?.url ?? null,
+    prevTitle: prev?.title ?? null,
+    prevContent: prev?.content ?? null,
+    prevLength: prev?.length ?? 0,
+    nextUrl: next?.url ?? null,
+    nextTitle: next?.title ?? null,
+    nextContent: next?.content ?? null,
+    nextLength: next?.length ?? null,
+  }
+}
+
+function makeHtmlWords(title: string, html: string) {
+  const contentDom = new JSDOM(html)
   const titleElem = contentDom.window.document.createElement('h3')
   titleElem.textContent = title
   if (contentDom.window.document.body.firstChild) {
@@ -242,37 +270,28 @@ async function fetchBookData(url: string, isCurrent = true): Promise<BookData> {
     contentDom.window.NodeFilter.SHOW_TEXT,
   )
   let wordIndex = 0
+  let lastWordWithContent = 0
   const textNodes: Text[] = []
   while (textWalker.nextNode()) {
     textNodes.push(textWalker.currentNode as Text)
   }
   for (const text of textNodes) {
     const words = text.textContent.split(new RegExp(/\s+/))
-    const wordElems = words.map((word, i) => {
+    const wordNodes: Node[] = words.map((word, i) => {
       const elem = contentDom.window.document.createElement('span')
       elem.id = `word_${wordIndex}`
+      if (word !== '') {
+        lastWordWithContent = wordIndex
+      }
       wordIndex++
       elem.textContent = i === 0 ? word : ' ' + word
       return elem
     })
-    text.replaceWith(...wordElems)
+    text.replaceWith(...wordNodes)
   }
 
   const content = contentDom.window.document.body.innerHTML
-  return {
-    url,
-    title,
-    content,
-    length: wordIndex - 1,
-    prevUrl: prev?.url ?? null,
-    prevTitle: prev?.title ?? null,
-    prevContent: prev?.content ?? null,
-    prevLength: prev?.length ?? 0,
-    nextUrl: next?.url ?? null,
-    nextTitle: next?.title ?? null,
-    nextContent: next?.content ?? null,
-    nextLength: next?.length ?? null,
-  }
+  return [content, lastWordWithContent] as const
 }
 
 function whenExists<T, U>(value: T | undefined | null, fn: (value: T) => U): U | undefined {

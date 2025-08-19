@@ -73,26 +73,27 @@ export class PageState extends Enum<{
 }> {
   static async library() {
     const books = await api.get('books')
-    return new PageState('library', new LibraryState(books, ''))
+    document.body.style.overflow = ''
+    return new PageState('library', new LibraryState(books))
   }
 
   static async reader(id: number) {
     const detail = await api.get('books/:id', { id })
+    document.body.style.overflow = 'hidden'
     return new PageState('reader', new ReaderState(detail))
   }
 }
 
 export class LibraryState {
-  constructor(
-    public books: SimpleBook[],
-    public newBookUrl?: string,
-  ) {
+  constructor(public books: SimpleBook[]) {
     setup(this)
   }
 
-  setNewBookUrl(url: string) {
-    this.newBookUrl = url === '' ? undefined : url
-  }
+  newBook: {
+    url: string
+    title: string
+    content: string
+  } = { url: '', title: '', content: '' }
 
   async fetchBooks() {
     const books = await api.get('books')
@@ -101,21 +102,21 @@ export class LibraryState {
 
   async refreshAllBooks() {
     for (const book of this.books) {
-      const { id, url } = book
       if (book.url) {
-        // FIXME yikes performance
-        await api.post('books/:id/refresh', { id })
+        // FIXME yikes performance maybe move to backend
+        await api.post('books/:id/refresh', { id: book.id })
       }
     }
     await this.fetchBooks()
   }
 
   async addNewBook() {
-    const body: Parameters<typeof api.post<'books'>>[2] = this.newBookUrl
-      ? { url: this.newBookUrl }
-      : { title: '', content: '' } // FIXME TODO
-    await api.post('books', {}, body)
-    runInAction(() => (this.newBookUrl = ''))
+    if (this.newBook.url !== '') {
+      await api.post('books', {}, { url: this.newBook.url })
+    } else {
+      await api.post('books', {}, { title: this.newBook.title, content: this.newBook.content })
+    }
+    runInAction(() => (this.newBook = { url: '', title: '', content: '' }))
     await this.fetchBooks()
   }
 
@@ -136,108 +137,172 @@ export class LibraryState {
 export class ReaderState {
   scrollAmount = Math.floor(window.innerHeight * 0.95)
 
-  title: string
-  content: string
-  hasScrolled = false
+  firstScrollRan = false
+  firstScrollCompleted = false
+  statusElem?: HTMLElement
+  statusPadding = 0
+  prevPageWord?: number
+  nextPageWord?: number
+  bookLoading = false
 
   constructor(public book: Book) {
     setup(this)
-    this.title = book.title
-    this.content = book.content
   }
 
-  scrollTo(location: number) {
-    window.scrollTo({
-      top: location,
-      behavior: 'instant',
-    })
-  }
-
-  scrollBy(amount: number) {
-    const oldScroll = window.scrollY
-    // FIXME location is based on window size
-    const location = Math.max(0, window.scrollY + amount)
-    this.book.location = location
-    this.scrollTo(location)
-    const didScroll = oldScroll !== window.scrollY
-    if (didScroll) {
-      api.patch('books/:id', { id: this.book.id }, { location })
+  async scrollToLocation(location: number, update = true, first = false) {
+    // TODO buffer prev/next page locations in the background
+    // TODO assign statusPadding
+    let elem: HTMLElement | undefined
+    for (let i = 0; i < 10; i++) {
+      elem = this.getWordElem(location)
+      if (elem) {
+        break
+      } else {
+        await this.delay(10)
+      }
     }
-    return didScroll
-  }
-
-  firstScroll() {
-    this.scrollTo(this.book.location)
-    this.hasScrolled = true
-  }
-
-  previousPage() {
-    const didScroll = this.scrollBy(-this.scrollAmount)
-    if (!didScroll) {
-      this.previousChapter()
+    if (!elem) {
+      throw `could not find word element ${location}`
+    }
+    if (elem) {
+      this.book.location = location
+      // FIXME this doesn't always scroll to the correct place
+      elem.scrollIntoView({
+        block: 'start',
+        inline: 'start',
+        behavior: 'instant',
+      })
+      if (first) {
+        await this.nextFrame()
+      } else {
+        await this.delay()
+      }
+      runInAction(() => {
+        this.prevPageWord = this.findPrevPageWord()
+        this.nextPageWord = this.findNextPageWord()
+      })
+      if (update) {
+        await api.patch('books/:id', { id: this.book.id }, { location })
+      }
+    } else if (location !== 0) {
+      await this.scrollToLocation(0)
     }
   }
 
-  nextPage() {
-    const didScroll = this.scrollBy(this.scrollAmount)
-    if (!didScroll) {
-      this.nextChapter()
+  async firstScroll() {
+    this.firstScrollRan = true
+    await this.scrollToLocation(this.book.location, false, true)
+    runInAction(() => (this.firstScrollCompleted = true))
+  }
+
+  async previousPage() {
+    if (typeof this.prevPageWord !== 'undefined') {
+      await this.scrollToLocation(this.prevPageWord)
+    } else if (this.book.prevContent) {
+      await this.prevChapter()
     }
   }
 
-  previousChapter() {
-    if (this.book.prevTitle && this.book.prevContent) {
-      this.switchChapter('prev', {
-        title: this.book.prevTitle,
+  async nextPage() {
+    if (typeof this.nextPageWord !== 'undefined') {
+      await this.scrollToLocation(this.nextPageWord)
+    } else if (this.book.nextContent) {
+      await this.nextChapter()
+    }
+  }
+
+  async prevChapter() {
+    if (this.book.prevContent && this.book.prevLength) {
+      await this.switchChapter('prev', {
         content: this.book.prevContent,
-        url: this.book.prevUrl,
         length: this.book.prevLength,
       })
     }
   }
 
-  nextChapter() {
-    if (this.book.nextTitle && this.book.nextContent) {
-      this.switchChapter('next', {
-        title: this.book.nextTitle,
+  async nextChapter() {
+    if (this.book.nextContent && this.book.nextLength) {
+      await this.switchChapter('next', {
         content: this.book.nextContent,
-        url: this.book.nextUrl,
         length: this.book.nextLength,
       })
     }
   }
 
-  private async switchChapter(
-    target: 'prev' | 'next',
-    data: { content: string; title: string; url: string | null; length: number | null },
-  ) {
-    this.title = data.title
-    this.content = data.content
-    // FIXME async is too slow for all state swapping
-    // state juggling seems gross, maybe mobx flows could help?
-    setTimeout(async () => {
-      // delay to allow rendering for new height
-      // TODO adjust height to align with pages
-      const location = target === 'prev' && data.length ? data.length : 0
-      this.scrollTo(location)
-      const book = await api.post(`books/:id/${target}_chapter`, { id: this.book.id })
+  private async switchChapter(target: 'prev' | 'next', data: { content: string; length: number }) {
+    this.book.content = data.content
+    this.book.length = data.length
+    this.bookLoading = true
+    const location = target === 'prev' && data.length ? this.getLastPageWord(data.length) : 0
+    await this.scrollToLocation(location, false)
+    await this.delay()
+    const book = await api.post(`books/:id/${target}_chapter`, { id: this.book.id })
+    runInAction(() => {
+      this.bookLoading = false
       if (book) {
-        runInAction(() => (this.book = book))
+        this.book = book
       }
-    }, 0)
+    })
   }
 
-  findTestElem(status: HTMLElement) {
-    const statusRect = status.getBoundingClientRect()
-    for (let i = this.book.location; i < this.book.length; i++) {
-      const elem = document.getElementById(`word_${i}`)!
+  findPrevPageWord() {
+    if (!this.statusElem) return
+    const currentElem = this.getWordElem(this.book.location)
+    const statusRect = this.statusElem.getBoundingClientRect()
+    const currentRect = currentElem.getBoundingClientRect()
+    const height = statusRect.top - currentRect.top
+    const upperBound = currentRect.top - height
+    for (let i = this.book.location; i >= 0; i--) {
+      const elem = this.getWordElem(i)
       const rect = elem.getBoundingClientRect()
-      if (rect.bottom > statusRect.top) {
-        // console.log(elem)
-        elem.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' })
-        break
+      if (rect.bottom < upperBound) {
+        return i + 1
       }
     }
+    if (this.book.location > 0) {
+      return 0
+    }
+  }
+
+  findNextPageWord() {
+    if (!this.statusElem) return
+    const statusRect = this.statusElem.getBoundingClientRect()
+    const lowerBound = statusRect.top
+    for (let i = this.book.location; i <= this.book.length; i++) {
+      const elem = this.getWordElem(i)
+      const rect = elem.getBoundingClientRect()
+      if (rect.bottom > lowerBound) {
+        return i
+      }
+    }
+  }
+
+  getLastPageWord(location?: number) {
+    if (typeof location === 'undefined') {
+      location = this.book.length
+    }
+    return location
+  }
+
+  async gotoEnd() {
+    await this.scrollToLocation(this.getLastPageWord())
+  }
+
+  getWordElem(location: number) {
+    return document.getElementById(`word_${location}`)!
+  }
+
+  private async delay(amount: number = 100) {
+    await this.nextFrame()
+    return new Promise<void>(resolve => {
+      setTimeout(() => resolve(), amount)
+    })
+  }
+
+  private async nextFrame() {
+    return new Promise<void>(resolve => {
+      requestAnimationFrame(() => resolve())
+    })
   }
 }
 

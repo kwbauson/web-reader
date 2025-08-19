@@ -3,13 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "source": "./src/index.html",
   "scripts": {
-    "dev": "bun --hot src/index.tsx",
-    "build": "bun build ./src/index.html --outdir=dist --sourcemap --target=browser --minify --define:process.env.NODE_ENV='\"production\"' --env='BUN_PUBLIC_*'",
-    "start": "NODE_ENV=production bun src/index.tsx"
+    "dev": "bun --hot ./src",
+    "build": "bun build --production ./src/index.html --outdir=dist --sourcemap --target=browser",
+    "start": "NODE_ENV=production bun ./src"
   },
   "dependencies": {
     "@mozilla/readability": "0.6.0",
+    "core-js": "^3.45.0",
     "dompurify": "3.2.6",
     "jsdom": "26.1.0",
     "kysely": "0.28.5",
