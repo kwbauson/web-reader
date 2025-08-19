@@ -7,6 +7,7 @@ function setup<T extends object>(target: T) {
   makeAutoObservable(target, undefined, { autoBind: true })
 }
 
+// FIXME api calls are racing, maybe i should use a queue?
 const api = new ApiClient<Routes>()
 
 export class Store {
