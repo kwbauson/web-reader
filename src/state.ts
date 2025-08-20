@@ -151,8 +151,6 @@ export class ReaderState {
   }
 
   async scrollToLocation(location: number, update = true, first = false) {
-    // TODO buffer prev/next page locations in the background
-    // TODO assign statusPadding
     let elem: HTMLElement | undefined
     for (let i = 0; i < 10; i++) {
       elem = this.getWordElem(location)
